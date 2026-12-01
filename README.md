@@ -8,6 +8,18 @@ risk indicators through an explainable, rule-based assessment system.
 The project aims to help users understand website risk signals and
 make more informed online decisions.
 
+## Application Screenshots
+
+### Homepage
+![VeriWeb Homepage](screenshots/homepage.png)
+
+### Analysis Dashboard
+![Analysis Dashboard](screenshots/dashboard.png)
+
+### Scan History
+![Scan History](screenshots/history.png)
+
+
 ## Features
 
 - Website URL analysis
