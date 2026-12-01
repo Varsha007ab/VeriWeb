@@ -1,0 +1,1143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VeriWeb | Website Trust Analyzer</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            background: #f4f7fb;
+            color: #172033;
+            min-height: 100vh;
+        }
+
+        header {
+            background: #101a35;
+            color: white;
+            padding: 22px 8%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        header h1 {
+            font-size: 26px;
+        }
+
+        header span {
+            color: #67e8c0;
+        }
+
+        header p {
+            font-size: 13px;
+            color: #cbd5e1;
+        }
+
+        main {
+            width: min(900px, 92%);
+            margin: 55px auto;
+        }
+
+        .hero {
+            text-align: center;
+            margin-bottom: 35px;
+        }
+
+        .hero h2 {
+            font-size: clamp(28px, 5vw, 40px);
+            margin-bottom: 14px;
+        }
+
+        .hero p {
+            color: #64748b;
+            line-height: 1.7;
+        }
+
+        .scanner, .results {
+            background: white;
+            padding: 28px;
+            border-radius: 16px;
+            box-shadow: 0 8px 30px #1720330d;
+            margin-bottom: 22px;
+        }
+
+        label {
+            display: block;
+            font-weight: bold;
+            margin-bottom: 10px;
+        }
+
+        input {
+            width: 100%;
+            padding: 15px;
+            border: 1px solid #cbd5e1;
+            border-radius: 9px;
+            font-size: 16px;
+            margin-bottom: 15px;
+        }
+
+        input:focus {
+            outline: 2px solid #93c5fd;
+            border-color: #2563eb;
+        }
+
+        button {
+            width: 100%;
+            padding: 15px;
+            border: none;
+            border-radius: 9px;
+            background: #2563eb;
+            color: white;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background: #1d4ed8;
+        }
+
+        button:disabled {
+            opacity: 0.65;
+            cursor: wait;
+        }
+
+        #status {
+            margin-top: 15px;
+            line-height: 1.6;
+            color: #475569;
+        }
+
+        .hidden {
+            display: none;
+        }
+
+        /* Overall trust score */
+        .score {
+            text-align: center;
+            padding: 28px;
+            background: #eff6ff;
+            border-radius: 12px;
+            margin: 18px 0;
+            transition: background 0.3s;
+        }
+
+        .score strong {
+            display: block;
+            font-size: 48px;
+        }
+
+        .score span {
+            color: #475569;
+        }
+
+        .score.high {
+            background: #dcfce7;
+            color: #166534;
+        }
+
+        .score.moderate {
+            background: #fef3c7;
+            color: #92400e;
+        }
+
+        .score.low {
+            background: #fee2e2;
+            color: #991b1b;
+        }
+
+        .score.unavailable {
+            background: #eff6ff;
+            color: #1d4ed8;
+        }
+
+        /* Individual metrics */
+        .metrics {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 14px;
+            margin-top: 20px;
+        }
+
+        .metric {
+            padding: 18px;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            overflow-wrap: anywhere;
+        }
+
+        .metric p {
+            color: #64748b;
+            font-size: 13px;
+            margin-bottom: 8px;
+        }
+
+        .metric strong {
+            font-size: 21px;
+        }
+
+        /* Progress bars */
+        .progress-track {
+            height: 9px;
+            background: #e2e8f0;
+            border-radius: 20px;
+            margin-top: 13px;
+            overflow: hidden;
+        }
+
+        .progress-fill {
+            height: 100%;
+            width: 0%;
+            border-radius: 20px;
+            transition: width 0.5s ease;
+        }
+
+        .green { background: #16a34a; }
+        .yellow { background: #eab308; }
+        .red { background: #dc2626; }
+
+        .metric-label {
+            display: block;
+            margin-top: 8px;
+            font-size: 12px;
+            color: #64748b;
+        }
+
+        /* Website details */
+        .details {
+            margin-top: 25px;
+            line-height: 1.9;
+            overflow-wrap: anywhere;
+        }
+
+        .details a,
+        .analysis-panel a {
+            color: #2563eb;
+        }
+
+        .details h3 {
+            margin-bottom: 10px;
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: bold;
+        }
+
+        .status-success {
+            background: #dcfce7;
+            color: #166534;
+        }
+
+        .status-blocked,
+        .status-incomplete {
+            background: #fee2e2;
+            color: #991b1b;
+        }
+
+        .status-other {
+            background: #e2e8f0;
+            color: #475569;
+        }
+
+        #assessmentReasons {
+            margin: 12px 0 0 22px;
+            line-height: 1.8;
+            color: #475569;
+        }
+
+        #assessmentReasons li {
+            padding-left: 5px;
+            margin-bottom: 7px;
+        }
+
+        /* Detailed analysis panels */
+        .analysis-panel {
+            padding: 18px;
+            margin-top: 20px;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            background: #ffffff;
+        }
+
+        .analysis-panel h3 {
+            color: #172033;
+            margin-bottom: 12px;
+        }
+
+        .analysis-panel p {
+            color: #64748b;
+            margin-bottom: 10px;
+        }
+
+        .analysis-panel ul {
+            margin-left: 22px;
+            line-height: 1.9;
+            color: #475569;
+        }
+
+        .analysis-panel li {
+            overflow-wrap: anywhere;
+        }
+
+        .disclaimer {
+            margin-top: 25px;
+            padding: 15px;
+            background: #f8fafc;
+            border-radius: 9px;
+            font-size: 13px;
+            color: #64748b;
+            line-height: 1.6;
+        }
+
+        footer {
+            text-align: center;
+            padding: 25px;
+            color: #64748b;
+            font-size: 13px;
+        }
+
+        @media (max-width: 520px) {
+            header {
+                padding: 18px 5%;
+            }
+
+            header p {
+                display: none;
+            }
+
+            main {
+                margin-top: 35px;
+            }
+
+            .scanner, .results {
+                padding: 20px;
+            }
+
+            .metrics {
+                grid-template-columns: 1fr;
+            }
+        }
+        .coverage-panel { margin: 18px 0; padding: 18px; border: 1px solid #e2e8f0; border-radius: 12px; }
+        .coverage-panel p { margin-top: 8px; color: #475569; line-height: 1.6; }
+        #coverageBar { background: #2563eb; }
+        .score.unavailable strong { font-size: clamp(24px, 5vw, 36px); }
+        @media print {
+
+    body {
+        background: white;
+        color: black;
+    }
+
+    header, footer, .hero, .scanner,
+    button, #scanHistory, #historyStatus {
+        display: none !important;
+    }
+
+    main {
+        width: 100%;
+        margin: 0;
+    }
+
+    .results {
+        box-shadow: none;
+        border: none;
+        padding: 10px;
+    }
+
+    .hidden {
+        display: none !important;
+    }
+
+    .metric, .analysis-panel, .score {
+        break-inside: avoid;
+    }
+
+    #historySection {
+        display: none !important;
+    }
+
+    @page {
+        margin: 15mm;
+    }
+}
+    
+/* Final dashboard theme */
+:root { --navy:#101a35; --teal:#087e79; --ink:#17243b; --muted:#52647b; }
+body {font-family: Inter, 'Segoe UI', Arial, sans-serif; background:#edf2f7; color:var(--ink);}
+header {padding:20px max(5%, calc((100% - 1120px)/2)); gap:20px; border-bottom:3px solid #35cbb4;}
+header h1 {letter-spacing:-1px;} header p {font-size:14px;}
+main {width:min(1120px,92%); margin:36px auto;}
+.hero {text-align:left; background:linear-gradient(120deg,#101a35,#193b50); color:white; padding:38px; border-radius:20px; margin-bottom:20px;}
+.hero h2 {letter-spacing:-1.5px; max-width:680px;} .hero p {color:#c9dce7; max-width:680px;}
+.eyebrow {font-size:11px; font-weight:700; letter-spacing:2px; text-transform:uppercase; margin-bottom:14px; color:#79e5d1;}
+.scanner,.results {border:1px solid #dce5ef; border-radius:18px; padding:28px; box-shadow:0 6px 24px #182b4310;}
+#scanForm {display:grid; grid-template-columns:1fr auto; gap:12px; align-items:center;} #scanForm label {grid-column:1/-1;margin:0;} #scanForm input {margin:0; min-width:0;} button {background:#087e79; width:auto; padding:14px 22px;} button:hover {background:#06635f;}
+button:focus-visible, summary:focus-visible {outline:3px solid #60a5fa;outline-offset:3px;}
+#scanButton:disabled::before {content:'';display:inline-block;width:13px;height:13px;border:2px solid #ffffff66;border-top-color:white;border-radius:50%;margin-right:9px;vertical-align:-2px;animation:spin .8s linear infinite;} @keyframes spin {to{transform:rotate(360deg)}}
+.result-heading {display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;} .result-heading button {background:#e8f2f5;color:#14545b;font-size:14px;}
+.score {display:flex;align-items:center;justify-content:center;gap:24px;min-height:170px; text-align:left;}
+.score-ring {width:120px;height:120px;border-radius:50%;background:conic-gradient(currentColor var(--score,0%),#d7e2ed 0);display:grid;place-items:center;flex:none;}
+.score-ring::after {content:'';width:96px;height:96px;border-radius:50%;background:white;} .score.unavailable .score-ring {background:#d7e2ed;} .score strong {font-size:44px;line-height:1.15;} .score span {display:block;margin-top:8px;}
+.metrics {grid-template-columns:repeat(4,minmax(0,1fr));} .metric {background:#f8fafc;padding:20px;} .metric strong {font-size:24px;} .metric p {font-weight:600;color:#52647b;}
+.coverage-panel {background:#f8fafc;} #coverageBar {background:#087e79;} .details {line-height:1.75;}
+.analysis-panel {padding:18px 20px;} details.analysis-panel summary {font-weight:650;cursor:pointer;color:#17243b;} details.analysis-panel[open] summary {margin-bottom:14px;}
+.disclaimer {border-left:4px solid #b7791f;background:#fff8e8;color:#704b13;} .payment-note {margin:16px 0;padding:14px 16px;border-radius:10px;background:#fff8e8;color:#704b13;line-height:1.6;font-size:14px;}
+#historyStatus {margin:12px 0;color:var(--muted);} .history-scroll {overflow-x:auto;} .history-table {width:100%;border-collapse:collapse;font-size:13px;text-align:left;} .history-table th {background:#edf3f8;color:#42566e;font-size:11px;text-transform:uppercase;letter-spacing:.5px;} .history-table td,.history-table th {padding:13px 10px;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere;} .history-table td:first-child {min-width:170px;} .history-table small {display:block;color:var(--muted);margin-top:4px;} #historySection button {margin-top:16px;}
+@media(max-width:800px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr));}} @media(max-width:520px){header p{display:none}.hero{padding:25px}.scanner,.results{padding:18px}#scanForm{grid-template-columns:1fr}#scanForm button{width:100%}.metrics{grid-template-columns:1fr}.score{flex-direction:column;text-align:center}.score strong{font-size:32px}}
+@media(prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}}
+@media print {body{background:white}main{width:100%;margin:0}.results{padding:0;border:0;box-shadow:none}.score-ring{display:none}.score{min-height:0;text-align:center;padding:12px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.analysis-panel{break-inside:auto}.payment-note,.disclaimer{color:black;background:white;border:1px solid #aaa} .result-heading{display:block} .score,.metric,.coverage-panel{break-inside:avoid} }
+
+</style>
+</head>
+
+<body>
+
+<header>
+    <h1>Veri<span>Web</span></h1>
+    <p>Website Privacy &amp; Trust Analyzer</p>
+</header>
+
+<main>
+
+    <section class="hero">
+        <div class="eyebrow">Website intelligence / Local analyzer</div>
+        <h2>Understand the signals behind a website.</h2>
+        <p>
+            Analyze website privacy signals, domain information,
+            and potential risk indicators in one place.
+        </p>
+    </section>
+
+    <!-- Website scanner -->
+    <section class="scanner">
+        <form id="scanForm">
+            <label for="websiteUrl">Enter a website URL</label>
+
+            <input
+                type="url"
+                id="websiteUrl"
+                placeholder="https://example.com"
+                required
+            >
+
+            <button type="submit" id="scanButton">
+                Analyze Website
+            </button>
+        </form>
+
+        <p id="status" role="status" aria-live="polite">
+            Enter a URL to begin your analysis.
+        </p>
+    </section>
+
+    <!-- All result content is inside this hidden section.
+         It becomes visible only after a scan response is received. -->
+    <section id="results" class="results hidden">
+
+        <div class="result-heading"><h2>Analysis Results</h2><button id="downloadReport" type="button" onclick="printReport()">Save PDF report</button></div>
+        <p class="payment-note"><strong>Payment safety:</strong> VeriWeb cannot verify seller legitimacy or guarantee safe payments. Independently verify the seller before sharing payment details.</p>
+        <!-- Overall trust score -->
+        <div class="score unavailable" id="scoreCard">
+            <div class="score-ring" aria-hidden="true"></div><div><strong id="trustScore">—</strong>
+            <span id="trustLevel">Overall Trust Assessment</span></div>
+        </div>
+
+        <div class="coverage-panel">
+            <h3>Assessment coverage: <span id="coverageValue">Not available</span></h3>
+            <div class="progress-track"><div class="progress-fill" id="coverageBar"></div></div>
+            <p id="missingAssessments"></p>
+            <p>Coverage measures available scoring components, not safety or accuracy.</p>
+        </div>
+        <!-- Individual scores -->
+        <div class="metrics">
+
+            <div class="metric">
+                <p>Fraud Risk Score</p>
+                <strong id="fraudScore">—</strong>
+                <div class="progress-track">
+                    <div class="progress-fill" id="fraudBar"></div>
+                </div>
+                <span class="metric-label" id="fraudLabel">Awaiting result</span>
+            </div>
+
+            <div class="metric">
+                <p>Privacy Risk Score</p>
+                <strong id="privacyScore">—</strong>
+                <div class="progress-track">
+                    <div class="progress-fill" id="privacyBar"></div>
+                </div>
+                <span class="metric-label" id="privacyLabel">Awaiting result</span>
+            </div>
+
+            <div class="metric">
+                <p>Transparency Score</p>
+                <strong id="transparencyScore">—</strong>
+                <div class="progress-track">
+                    <div class="progress-fill" id="transparencyBar"></div>
+                </div>
+                <span class="metric-label" id="transparencyLabel">Awaiting result</span>
+            </div>
+
+            <div class="metric">
+                <p>HTTPS Enabled</p>
+                <strong id="httpsStatus">—</strong>
+                <span class="metric-label" id="httpsLabel">Security connection status</span>
+            </div>
+
+        </div>
+
+        <!-- Website information -->
+        <div class="details">
+            <p><b>Scanned URL:</b> <span id="scannedUrl">—</span></p>
+            <p><b>Website:</b> <span id="siteTitle">—</span></p>
+            <p><b>Scan status:</b> <span id="scanStatus">—</span></p>
+            <p><b>Domain age:</b> <span id="domainAge">—</span></p>
+            <p><b>Scan message:</b> <span id="scanMessage">—</span></p>
+            <p><b>Privacy policy:</b> <span id="privacyPolicy">—</span></p>
+        </div>
+
+        <!-- Assessment reasons -->
+        <div class="details">
+            <h3>Assessment Reasons</h3>
+            <ul id="assessmentReasons">
+                <li>Reasons will appear after scanning.</li>
+            </ul>
+        </div>
+
+        <details class="analysis-panel" open><summary>Fraud risk explanations</summary><ul id="fraudReasons"></ul>
+        </details>
+        <details class="analysis-panel" open><summary>Privacy risk explanations</summary><ul id="privacyReasons"></ul>
+        </details>
+        <details class="analysis-panel" open><summary>Transparency explanations</summary><ul id="transparencyReasons"></ul>
+        </details>
+        <!-- Cookie Analysis -->
+        <details class="details analysis-panel" open><summary>Cookie Analysis</summary>
+            <p id="cookieSummary">Cookies detected: —</p>
+            <ul id="cookieList">
+                <li>Cookie information will appear after scanning.</li>
+            </ul>
+        </details>
+
+        <!-- External domains -->
+        <details class="details analysis-panel" open><summary>External Domains Detected</summary>
+            <p id="domainSummary">External domains detected: —</p>
+            <ul id="thirdPartyList">
+                <li>Domain information will appear after scanning.</li>
+            </ul>
+        </details>
+
+        <!-- Privacy policy findings -->
+        <details class="details analysis-panel" open><summary>Privacy Policy Findings</summary>
+            <p id="policySummary">Policy analysis: —</p>
+            <ul id="policyFindings">
+                <li>Policy findings will appear after scanning.</li>
+            </ul>
+        </details>
+
+        <!-- Business policy checks -->
+        <details class="details analysis-panel" open><summary>Business Policy Checks</summary>
+            <ul id="businessPolicyList">
+                <li>Business policy information will appear after scanning.</li>
+            </ul>
+        </details>
+
+        <p class="disclaimer">
+            These scores are experimental estimates based on available
+            website signals and heuristics. A higher trust score does
+            not guarantee that a website is safe. A missing assessment
+            is not proof of risk or safety.
+        </p>
+
+    </section>
+<section class="results" id="historySection">
+    <h2>Recent Scan History</h2>
+
+    <p id="historyStatus">
+        Loading previous scans...
+    </p>
+
+    <div id="scanHistory"></div>
+
+    <button onclick="loadHistory()">
+        Refresh History
+    </button>
+</section>
+
+</main>
+
+<footer>
+    VeriWeb — An educational website analysis project
+</footer>
+
+<script>
+    const form = document.getElementById("scanForm");
+    const button = document.getElementById("scanButton");
+    const statusText = document.getElementById("status");
+    const results = document.getElementById("results");
+
+    // Display values safely.
+    function showValue(id, value) {
+        document.getElementById(id).textContent =
+            value === null || value === undefined || value === ""
+                ? "Not available"
+                : String(value);
+    }
+
+    // Check whether a score is a valid number between 0 and 100.
+    function validScore(value) {
+        return typeof value === "number" &&
+               Number.isFinite(value) &&
+               value >= 0 &&
+               value <= 100;
+    }
+
+    // Display progress bar and risk category.
+    function updateProgress(score, barId, labelId, type) {
+        const bar = document.getElementById(barId);
+        const label = document.getElementById(labelId);
+
+        bar.style.width = "0%";
+        bar.className = "progress-fill";
+
+        if (!validScore(score)) {
+            label.textContent = "Score not available";
+            return;
+        }
+
+        bar.style.width = score + "%";
+
+        let category;
+
+        if (type === "risk") {
+            if (score < 20) {
+                category = "Few scored risk indicators";
+                bar.classList.add("green");
+            } else if (score < 50) {
+                category = "Medium Risk";
+                bar.classList.add("yellow");
+            } else {
+                category = score < 75 ? "High Risk" : "Very High Risk";
+                bar.classList.add("red");
+            }
+        } else if (type === "transparency") {
+            if (score >= 70) {
+                category = "Good Transparency";
+                bar.classList.add("green");
+            } else if (score >= 40) {
+                category = "Moderate Transparency";
+                bar.classList.add("yellow");
+            } else {
+                category = "Low Transparency";
+                bar.classList.add("red");
+            }
+        }
+
+        label.textContent = category;
+    }
+
+    // Overall trust score appearance.
+    function updateTrustCard(score, level) {
+        const card = document.getElementById("scoreCard");
+        card.className = "score";
+        card.style.setProperty("--score", validScore(score) ? score + "%" : "0%");
+
+        if (!validScore(score)) {
+            card.classList.add("unavailable");
+            showValue("trustScore", null);
+            showValue("trustLevel", "Insufficient assessment information");
+            return;
+        }
+
+        showValue("trustScore", score);
+        showValue("trustLevel", level || "Assessment available");
+
+        if (level === "Higher") {
+            card.classList.add("high");
+        } else if (level === "Moderate") {
+            card.classList.add("moderate");
+        } else if (level === "Lower") {
+            card.classList.add("low");
+        } else {
+            card.classList.add("unavailable");
+        }
+    }
+
+    // Display scan status.
+    function updateScanStatus(value) {
+        const element = document.getElementById("scanStatus");
+        element.replaceChildren();
+
+        if (!value) {
+            element.textContent = "Not available";
+            return;
+        }
+
+        const badge = document.createElement("span");
+        badge.classList.add("status-badge");
+
+        if (value === "success") {
+            badge.classList.add("status-success");
+        } else if (value === "blocked") {
+            badge.classList.add("status-blocked");
+        } else if (value === "incomplete") {
+            badge.classList.add("status-incomplete");
+        } else {
+            badge.classList.add("status-other");
+        }
+
+        badge.textContent = value;
+        element.appendChild(badge);
+    }
+
+    // Display assessment reasons.
+    function updateReasons(reasons) {
+        const list = document.getElementById("assessmentReasons");
+        list.replaceChildren();
+
+        if (Array.isArray(reasons) && reasons.length > 0) {
+            reasons.forEach(reason => {
+                const item = document.createElement("li");
+                item.textContent = reason;
+                list.appendChild(item);
+            });
+        } else {
+            const item = document.createElement("li");
+            item.textContent = "No assessment reasons available.";
+            list.appendChild(item);
+        }
+    }
+
+    function updateCoverage(data) {
+        const coverage = data.assessment_coverage;
+        showValue("coverageValue", validScore(coverage) ? coverage + "%" : null);
+        document.getElementById("coverageBar").style.width = validScore(coverage) ? coverage + "%" : "0%";
+        const missing = data.missing_assessments;
+        showValue("missingAssessments", !Array.isArray(missing) ? "Assessment availability not reported by API." : missing.length ? "Unavailable: " + missing.join(", ") : "All three scoring components available.");
+    }
+
+    function updateReasonList(id, reasons) {
+        const list = document.getElementById(id);
+        list.replaceChildren();
+        const entries = Array.isArray(reasons) && reasons.length ? reasons : ["No detailed explanations available."];
+        entries.forEach(reason => {
+            const item = document.createElement("li");
+            item.textContent = String(reason);
+            list.appendChild(item);
+        });
+    }
+
+    // Create a safe HTTP/HTTPS link.
+    function createSafeLink(url, text) {
+        try {
+            const parsedUrl = new URL(url);
+
+            if (parsedUrl.protocol !== "https:" &&
+                parsedUrl.protocol !== "http:") {
+                return null;
+            }
+
+            const link = document.createElement("a");
+            link.href = parsedUrl.href;
+            link.textContent = text;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            return link;
+        } catch {
+            return null;
+        }
+    }
+
+    // Display privacy policy link.
+    function updatePrivacyPolicy(url) {
+        const element = document.getElementById("privacyPolicy");
+        element.replaceChildren();
+
+        if (!url) {
+            element.textContent = "Not detected";
+            return;
+        }
+
+        const link = createSafeLink(url, "View privacy policy");
+
+        if (link) {
+            element.appendChild(link);
+        } else {
+            element.textContent = "Invalid policy URL";
+        }
+    }
+
+    // Display cookie information.
+    function updateCookies(cookies, categories) {
+        const list = document.getElementById("cookieList");
+        list.replaceChildren();
+
+        const cookieNames = Array.isArray(cookies) ? cookies : [];
+        const cookieCategories =
+            categories && typeof categories === "object" ? categories : {};
+
+        document.getElementById("cookieSummary").textContent =
+            "Cookies detected: " + cookieNames.length;
+
+        if (cookieNames.length === 0) {
+            const item = document.createElement("li");
+            item.textContent = "No cookies detected in this scan.";
+            list.appendChild(item);
+            return;
+        }
+
+        cookieNames.forEach(cookie => {
+            const item = document.createElement("li");
+            const category = cookieCategories[cookie] || "unknown";
+            item.textContent = cookie + " — " + category;
+            list.appendChild(item);
+        });
+    }
+
+    // Display external domains and their detected categories.
+    function updateThirdParty(domains, categories) {
+        const list = document.getElementById("thirdPartyList");
+        list.replaceChildren();
+
+        const domainNames = Array.isArray(domains) ? domains : [];
+        const domainCategories =
+            categories && typeof categories === "object" ? categories : {};
+
+        document.getElementById("domainSummary").textContent =
+            "External domains detected: " + domainNames.length;
+
+        if (domainNames.length === 0) {
+            const item = document.createElement("li");
+            item.textContent = "No external domains detected.";
+            list.appendChild(item);
+            return;
+        }
+
+        domainNames.forEach(domain => {
+            const item = document.createElement("li");
+            const category = domainCategories[domain] || "unknown";
+            item.textContent = domain + " — " + category;
+            list.appendChild(item);
+        });
+    }
+
+    // Display privacy policy findings.
+    function updatePolicyAnalysis(analysis) {
+        const list = document.getElementById("policyFindings");
+        list.replaceChildren();
+
+        if (!analysis || analysis.policy_found !== true) {
+            document.getElementById("policySummary").textContent =
+                "No privacy policy analysis available.";
+
+            const item = document.createElement("li");
+            item.textContent =
+                "Privacy policy not detected or could not be analysed.";
+            list.appendChild(item);
+            return;
+        }
+
+        document.getElementById("policySummary").textContent =
+            "Privacy policy found. Analysed text length: " +
+            (analysis.policy_text_length || 0) + " characters.";
+
+        const findings = Array.isArray(analysis.policy_findings)
+            ? analysis.policy_findings
+            : [];
+
+        if (findings.length === 0) {
+            const item = document.createElement("li");
+            item.textContent = "No specific findings available.";
+            list.appendChild(item);
+            return;
+        }
+
+        findings.forEach(finding => {
+            const item = document.createElement("li");
+            item.textContent = String(finding)
+                .replaceAll("_", " ")
+                .replace(/\b\w/g, letter => letter.toUpperCase());
+            list.appendChild(item);
+        });
+    }
+
+    // Display business policy links.
+    function updateBusinessPolicies(policies) {
+        const list = document.getElementById("businessPolicyList");
+        list.replaceChildren();
+
+        const labels = {
+            contact: "Contact page",
+            return_refund: "Return / Refund policy",
+            shipping: "Shipping policy",
+            terms: "Terms and Conditions"
+        };
+
+        const data =
+            policies && typeof policies === "object" ? policies : {};
+
+        Object.entries(labels).forEach(([key, label]) => {
+            const item = document.createElement("li");
+            const url = data[key];
+
+            if (url) {
+                const link = createSafeLink(url, "Found — View page");
+
+                if (link) {
+                    item.append(label + ": ");
+                    item.appendChild(link);
+                } else {
+                    item.textContent = label + ": Invalid URL";
+                }
+            } else {
+                item.textContent = label + ": Not detected";
+            }
+
+            list.appendChild(item);
+        });
+    }
+
+    // Reset the progress bars before a new scan.
+    function resetResults() {
+        const ids = ["fraudBar", "privacyBar", "transparencyBar"];
+
+        ids.forEach(id => {
+            const bar = document.getElementById(id);
+            bar.style.width = "0%";
+            bar.className = "progress-fill";
+        });
+
+        updateTrustCard(null, null);
+    }
+
+    // Main scan function.
+    form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+
+        const url = document.getElementById("websiteUrl").value.trim();
+
+        button.disabled = true;
+        button.textContent = "Analyzing...";
+        statusText.textContent = "Scanning website. Please wait...";
+        results.classList.add("hidden");
+        resetResults();
+
+        try {
+            const response = await fetch("http://127.0.0.1:8000/scan", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ url })
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    typeof data.detail === "string"
+                        ? data.detail
+                        : "The scan request failed."
+                );
+            }
+
+            // Overall score.
+            updateTrustCard(
+                data.overall_trust_score,
+                data.overall_trust_level
+            );
+
+            // Individual scores.
+            showValue(
+                "fraudScore",
+                validScore(data.fraud_risk_score)
+                    ? data.fraud_risk_score
+                    : null
+            );
+
+            showValue(
+                "privacyScore",
+                validScore(data.privacy_risk_score)
+                    ? data.privacy_risk_score
+                    : null
+            );
+
+            showValue(
+                "transparencyScore",
+                validScore(data.transparency_score)
+                    ? data.transparency_score
+                    : null
+            );
+
+            // Progress bars.
+            updateProgress(
+                data.fraud_risk_score,
+                "fraudBar",
+                "fraudLabel",
+                "risk"
+            );
+
+            updateProgress(
+                data.privacy_risk_score,
+                "privacyBar",
+                "privacyLabel",
+                "risk"
+            );
+
+            updateProgress(
+                data.transparency_score,
+                "transparencyBar",
+                "transparencyLabel",
+                "transparency"
+            );
+
+            // Website information.
+            showValue("httpsStatus", data.https === true ? "Yes" : data.https === false ? "No" : null);
+
+            document.getElementById("httpsLabel").textContent =
+                data.https === true
+                    ? "Secure connection enabled"
+                    : data.https === false
+                        ? "Secure connection not enabled"
+                        : "Connection status unavailable";
+
+            showValue("siteTitle", data.title);
+            showValue("scannedUrl", data.url || url);
+
+            // Scan status and message.
+            updateScanStatus(data.scan_status);
+
+            showValue(
+                "scanMessage",
+                data.scan_message ||
+                "No additional scan information available."
+            );
+
+            // Domain age.
+            const age = data.domain_age;
+
+            showValue(
+                "domainAge",
+                age && age.domain_age_years != null
+                    ? `${age.domain_age_years} years (Created: ${age.domain_created || "Unknown"})`
+                    : null
+            );
+
+            // Privacy policy.
+            updatePrivacyPolicy(data.privacy_policy_url);
+
+            // Assessment reasons.
+            updateReasons(data.assessment_reasons);
+            updateCoverage(data);
+            updateReasonList("fraudReasons", data.fraud_risk_reasons);
+            updateReasonList("privacyReasons", data.privacy_risk_reasons);
+            updateReasonList("transparencyReasons", data.transparency_reasons);
+
+            // Detailed analysis sections.
+            updateCookies(data.cookies, data.cookie_categories);
+            if (data.scan_status !== "success") {
+                showValue("cookieSummary", "Cookie assessment incomplete.");
+                updateReasonList("cookieList", ["Cookie observations may be unavailable or incomplete."]);
+            }
+
+            updateThirdParty(
+                data.third_party_domains,
+                data.third_party_categories
+            );
+
+            if (data.scan_status !== "success") {
+                showValue("domainSummary", "External domain assessment incomplete.");
+                updateReasonList("thirdPartyList", ["External domain observations may be unavailable or incomplete."]);
+            }
+            updatePolicyAnalysis(data.privacy_policy_analysis);
+
+            updateBusinessPolicies(data.business_policies);
+
+            // Show all results only after the response has been processed.
+            results.classList.remove("hidden");
+            loadHistory();
+
+            statusText.textContent =
+                data.scan_status === "success"
+                    ? "Analysis complete. Review the results below."
+                    : "The scan could not be fully completed. Review the available information below.";
+
+        } catch (error) {
+            statusText.textContent =
+                "Could not complete the scan: " + error.message;
+        } finally {
+            button.disabled = false;
+            button.textContent = "Analyze Website";
+        }
+    });
+
+async function loadHistory() {
+
+    const container = document.getElementById("scanHistory");
+    const status = document.getElementById("historyStatus");
+
+    container.replaceChildren();
+    status.textContent = "Loading history...";
+
+    try {
+        const response = await fetch(
+            "http://127.0.0.1:8000/history"
+        );
+
+        if (!response.ok) {
+            throw new Error("Unable to load history");
+        }
+
+        const data = await response.json();
+
+        status.textContent =
+            data.total + " recent scan(s)";
+
+        if (!data.scans.length) { status.textContent = "No previous scans yet."; return; }
+        const wrap = document.createElement("div");
+        wrap.className = "history-scroll";
+        const table = document.createElement("table");
+        table.className = "history-table";
+        const header = table.createTHead().insertRow();
+        for (const label of ["Website", "Trust", "Fraud", "Privacy", "Transparency", "Coverage", "Status", "Scanned (UTC)"]) {
+            const th = document.createElement("th"); th.scope = "col"; th.textContent = label; header.appendChild(th);
+        }
+        const body = table.createTBody();
+        for (const scan of data.scans) {
+            const row = body.insertRow();
+            const site = row.insertCell(); site.textContent = scan.title || scan.url;
+            const url = document.createElement("small"); url.textContent = scan.url; site.appendChild(url);
+            for (const value of [scan.overall_trust_score, scan.fraud_risk_score, scan.privacy_risk_score, scan.transparency_score, validScore(scan.assessment_coverage) ? scan.assessment_coverage + "%" : null, scan.scan_status, scan.scanned_at]) {
+                row.insertCell().textContent = value ?? "Not available";
+            }
+        }
+        wrap.appendChild(table); container.appendChild(wrap);
+
+    } catch (error) {
+        status.textContent =
+            "Could not load scan history: " + error.message;
+    }
+}
+
+function printReport() {
+    const closed = [...results.querySelectorAll("details:not([open])")];
+    closed.forEach(panel => panel.open = true);
+    try { window.print(); } finally { closed.forEach(panel => panel.open = false); }
+}
+loadHistory();
+
+</script>
+
+</body>
+</html>

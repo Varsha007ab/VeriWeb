@@ -1,9 +1,12 @@
+import html
+
 import requests
 from bs4 import BeautifulSoup
 from urllib.parse import urlparse, urljoin
 from playwright.sync_api import sync_playwright
 import tldextract
-
+import whois
+from url_security import validate_public_url, UnsafeURLError
 
 # ============================================================
 # ROOT DOMAIN
@@ -17,137 +20,408 @@ def get_root_domain(url):
 
     return f"{extracted.domain}.{extracted.suffix}"
 
+def get_domain_information(url):
+    
+    parsed = urlparse(url)
+
+    hostname = parsed.netloc.lower()
+
+    if hostname.startswith("www."):
+        hostname = hostname[4:]
+
+    root_domain = get_root_domain(url)
+
+    return {
+        "hostname": hostname,
+        "root_domain": root_domain
+    }
+
+def get_domain_age(url):
+    
+    from datetime import datetime, timezone
+
+    root_domain = get_root_domain(url)
+
+    if not root_domain:
+        return {
+            "domain_created": None,
+            "domain_age_days": None,
+            "domain_age_years": None
+        }
+
+    try:
+        domain_info = whois.whois(root_domain)
+        creation_date = domain_info.get("creation_date")
+
+        if isinstance(creation_date, list):
+            creation_date = next(
+                (date for date in creation_date if date),
+                None
+            )
+
+        if not creation_date:
+            raise ValueError("Creation date unavailable")
+
+        if creation_date.tzinfo is None:
+            creation_date = creation_date.replace(
+                tzinfo=timezone.utc
+            )
+
+        age = datetime.now(timezone.utc) - creation_date
+
+        if age.days < 0:
+            raise ValueError("Invalid creation date")
+
+        return {
+            "domain_created": creation_date.strftime("%Y-%m-%d"),
+            "domain_age_days": age.days,
+            "domain_age_years": round(age.days / 365.25, 2)
+        }
+
+    except Exception:
+        return {
+            "domain_created": None,
+            "domain_age_days": None,
+            "domain_age_years": None
+        }
+        
+
+def detect_challenge_page(html, title=""):
+    """Detect common signs of an automated-access challenge."""
+    content = (html or "").lower()
+    page_title = (title or "").lower()
+    combined = content + " " + page_title
+
+    signals = [
+        "challenge-container",
+        "awswafintegration",
+        "captcha",
+        "verify you are human",
+        "checking your browser",
+        "automated access"
+    ]
+
+    detected = [signal for signal in signals if signal in combined]
+
+    return {
+        "is_challenge": bool(detected),
+        "challenge_signals": detected,
+        "message": (
+            "The website presented an automated-access challenge."
+            if detected
+            else "No common automated-access challenge indicators detected."
+        )
+    }
+
+def detect_ecommerce_site(scan_result):
+    """Estimate whether a successfully scanned page is an online store."""
+
+    if scan_result.get("scan_status") != "success":
+        return {
+            "is_ecommerce": None,
+            "shopping_indicators": [],
+            "detection_status": "unavailable",
+            "message": "E-commerce detection requires a complete website scan."
+        }
+
+    title = (scan_result.get("title") or "").lower()
+    url = (scan_result.get("url") or "").lower()
+    page_text = (scan_result.get("page_text_excerpt") or "").lower()
+
+    # Generic terms are useful evidence, but not enough on their own.
+    generic_keywords = [
+        "shop", "store", "cart", "checkout", "product",
+        "shopping", "add to cart", "buy now", "price",
+        "shipping", "returns"
+    ]
+
+    matches = [
+        keyword for keyword in generic_keywords
+        if keyword in f"{title} {url} {page_text}"
+    ]
+
+    # Require stronger evidence of actual shopping functionality.
+    strong_phrases = [
+        "add to cart",
+        "buy now",
+        "proceed to checkout",
+        "shopping cart",
+        "view cart"
+    ]
+
+    strong_matches = [
+        phrase for phrase in strong_phrases
+        if phrase in page_text
+    ]
+
+    # A generic title or article mentioning shopping is not sufficient.
+    is_ecommerce = bool(strong_matches)
+
+    return {
+        "is_ecommerce": is_ecommerce,
+        "shopping_indicators": matches,
+        "detection_status": "heuristic",
+        "message": (
+            "Classification is based on shopping-related page text; "
+            "verify the evidence before drawing conclusions."
+        )
+    }
+
+
+
+
+
+def calculate_fraud_risk(scan_result):
+
+    score = 0
+    reasons = []
+    limitations = []
+
+    if scan_result.get("scan_status") != "success":
+        return {
+            "fraud_risk_score": None,
+            "fraud_risk_level": "Not Available",
+            "fraud_risk_reasons": [
+                "The website scan was incomplete."
+            ]
+        }
+
+    # Domain age
+    age_days = (
+        scan_result.get("domain_age") or {}
+    ).get("domain_age_days")
+
+    if age_days is None:
+        limitations.append("Domain age could not be verified.")
+
+    elif age_days < 30:
+        score += 25
+        reasons.append("Domain is less than 30 days old.")
+
+    elif age_days < 180:
+        score += 15
+        reasons.append("Domain is less than 6 months old.")
+
+    elif age_days < 365:
+        score += 8
+        reasons.append("Domain is less than 1 year old.")
+
+    else:
+        reasons.append("Domain is at least 1 year old.")
+
+    # HTTPS
+    https = scan_result.get("https")
+
+    if https is False:
+        reasons.append("Website does not use HTTPS.")
+
+    elif https is True:
+        reasons.append("HTTPS connection detected.")
+
+    else:
+        limitations.append("HTTPS status is unavailable.")
+
+    # E-commerce checks
+    ecommerce = detect_ecommerce_site(scan_result)
+
+    if ecommerce.get("is_ecommerce") is True:
+
+        policies = scan_result.get("business_policies") or {}
+
+        checks = {
+            "contact": "Contact information",
+            "return_refund": "Return/refund policy",
+            "shipping": "Shipping policy",
+            "terms": "Terms and conditions"
+        }
+
+        for key, label in checks.items():
+            if not policies.get(key):
+                limitations.append(
+                    f"{label} link was not detected."
+                )
+
+    else:
+        reasons.append(
+            "Shopping-specific checks were not applied."
+        )
+
+    score = min(score, 100)
+
+    # Avoid misleading scores when evidence is missing
+    if age_days is None or https is None:
+        score = None
+        level = "Not Available"
+
+    elif score < 20:
+        level = "Low"
+
+    elif score < 50:
+        level = "Medium"
+
+    elif score < 75:
+        level = "High"
+
+    else:
+        level = "Very High"
+
+    reasons.extend(limitations)
+
+    reasons.append(
+        "This assessment is based on limited website "
+        "signals and does not establish whether a "
+        "website is fraudulent or legitimate."
+    )
+
+    return {
+        "fraud_risk_score": score,
+        "fraud_risk_level": level,
+        "fraud_risk_reasons": reasons
+    }
+
 
 # ============================================================
 # THIRD-PARTY CLASSIFICATION
 # ============================================================
 
+
 def classify_third_party(domain):
 
-    domain = domain.lower()
+    hostname = urlparse("//" + domain).hostname
 
-    analytics_services = [
-        "google-analytics.com",
-        "googletagmanager.com",
-        "analytics.google.com",
-        "matomo"
-    ]
+    if not hostname:
+        return "unknown"
 
-    advertising_services = [
-        "doubleclick.net",
-        "googlesyndication.com",
-        "googleadservices.com",
-        "facebook.net",
-        "ads."
-    ]
+    hostname = hostname.lower().rstrip(".")
 
-    social_services = [
-        "facebook.com",
-        "instagram.com",
-        "twitter.com",
-        "x.com",
-        "linkedin.com"
-    ]
+    services = {
+        "analytics": [
+            "google-analytics.com",
+            "googletagmanager.com",
+            "analytics.google.com",
+            "hotjar.com",
+            "clarity.ms",
+            "mixpanel.com",
+            "matomo.cloud"
+        ],
 
-    payment_services = [
-        "stripe.com",
-        "paypal.com",
-        "razorpay.com",
-        "paytm.com"
-    ]
+        "advertising": [
+            "doubleclick.net",
+            "googlesyndication.com",
+            "googleadservices.com",
+            "facebook.net",
+            "adnxs.com",
+            "criteo.com"
+        ],
 
-    cdn_services = [
-        "cloudflare.com",
-        "cdnjs.cloudflare.com",
-        "jsdelivr.net",
-        "unpkg.com"
-    ]
+        "social_media": [
+            "facebook.com",
+            "instagram.com",
+            "twitter.com",
+            "x.com",
+            "linkedin.com"
+        ],
 
-    security_services = [
-        "recaptcha.net",
-        "hcaptcha.com"
-    ]
+        "payment": [
+            "stripe.com",
+            "paypal.com",
+            "razorpay.com",
+            "paytm.com"
+        ],
 
-    for service in analytics_services:
-        if service in domain:
-            return "analytics"
+        "cdn": [
+            "cloudflare.com",
+            "jsdelivr.net",
+            "unpkg.com",
+            "cloudfront.net",
+            "akamai.net"
+        ],
 
-    for service in advertising_services:
-        if service in domain:
-            return "advertising"
+        "security": [
+            "recaptcha.net",
+            "hcaptcha.com"
+        ]
+    }
 
-    for service in social_services:
-        if service in domain:
-            return "social_media"
+    for category, domains in services.items():
 
-    for service in payment_services:
-        if service in domain:
-            return "payment"
+        for service in domains:
 
-    for service in cdn_services:
-        if service in domain:
-            return "cdn"
-
-    for service in security_services:
-        if service in domain:
-            return "security"
+            if (
+                hostname == service
+                or hostname.endswith("." + service)
+            ):
+                return category
 
     return "unknown"
+
 
 
 # ============================================================
 # COOKIE CLASSIFICATION
 # ============================================================
 
+
 def classify_cookie(cookie_name):
 
-    name = cookie_name.lower()
+    name = cookie_name.strip().lower()
 
-    analytics_keywords = [
-        "_ga",
-        "_gid",
-        "_gat",
-        "analytics"
-    ]
+    # Analytics cookies
+    analytics_exact = {
+        "_ga", "_gid", "_gat", "_clck", "_clsk"
+    }
 
-    advertising_keywords = [
-        "_fbp",
-        "doubleclick",
-        "advert",
-        "ads",
-        "tracking"
-    ]
+    analytics_prefixes = (
+        "_ga_", "_gat_", "_pk_id.", "_pk_ses.", "_hj"
+    )
 
-    session_keywords = [
-        "session",
-        "sessionid",
-        "phpsessid",
-        "jsessionid"
-    ]
+    # Advertising cookies
+    advertising_exact = {
+        "_fbp", "_fbc", "_gcl_au", "ide", "test_cookie"
+    }
 
-    for keyword in analytics_keywords:
-        if keyword in name:
-            return "analytics"
+    advertising_prefixes = (
+        "_gcl_", "_uet"
+    )
 
-    for keyword in advertising_keywords:
-        if keyword in name:
-            return "advertising"
+    # Session cookies
+    session_exact = {
+        "session", "sessionid", "session_id",
+        "phpsessid", "jsessionid", "connect.sid",
+        "asp.net_sessionid"
+    }
 
-    for keyword in session_keywords:
-        if keyword in name:
-            return "session"
+    # Cookie consent preferences
+    consent_exact = {
+        "cookieconsent", "cookie_consent",
+        "optanonconsent", "optanonalertboxclosed",
+        "cookie_notice_accepted"
+    }
+
+    if name in analytics_exact or name.startswith(analytics_prefixes):
+        return "analytics"
+
+    if name in advertising_exact or name.startswith(advertising_prefixes):
+        return "advertising"
+
+    if name in session_exact:
+        return "session"
+
+    if name in consent_exact:
+        return "consent"
 
     return "unknown"
+
 
 
 # ============================================================
 # PRIVACY TRANSPARENCY SCORE
 # ============================================================
 
+
 def calculate_transparency_score(scan_result):
 
     if scan_result.get("scan_status") != "success":
-
         return {
             "privacy_transparency_score": None,
             "transparency_reasons": [
@@ -155,90 +429,58 @@ def calculate_transparency_score(scan_result):
             ]
         }
 
-    score = 0
-    reasons = []
+    policy = scan_result.get("privacy_policy_analysis")
 
-    policy_analysis = scan_result.get(
-        "privacy_policy_analysis",
-        {}
-    )
-
-    if not policy_analysis.get("policy_found", False):
-
+    if not policy or not policy.get("policy_found"):
         return {
-            "privacy_transparency_score": 0,
+            "privacy_transparency_score": None,
             "transparency_reasons": [
-                "No privacy policy could be found."
+                "A privacy policy could not be located or analyzed.",
+                "Insufficient evidence to assess transparency."
             ]
         }
 
-    # Privacy policy exists
-    score += 20
-    reasons.append("Privacy policy found.")
+    if not policy.get("policy_text_length"):
+        return {
+            "privacy_transparency_score": None,
+            "transparency_reasons": [
+                "Privacy policy content is unavailable."
+            ]
+        }
 
-    findings = policy_analysis.get(
-        "policy_findings",
-        []
+    score = 20
+    reasons = ["Privacy policy content retrieved."]
+
+    findings = policy.get("policy_findings") or []
+
+    checks = {
+        "data_collection": (15, "Data collection"),
+        "data_sharing": (15, "Data sharing"),
+        "tracking": (10, "Tracking technologies"),
+        "data_retention": (15, "Data retention"),
+        "user_rights": (15, "User privacy rights"),
+        "cookies": (10, "Cookie usage")
+    }
+
+    for key, (points, label) in checks.items():
+
+        if key in findings:
+            score += points
+            reasons.append(
+                f"{label}: related keywords detected."
+            )
+        else:
+            reasons.append(
+                f"{label}: not detected in the analyzed text."
+            )
+
+    reasons.append(
+        "Keyword detection does not guarantee "
+        "privacy compliance or policy accuracy."
     )
 
-    # Data collection
-    if "data_collection" in findings:
-
-        score += 15
-
-        reasons.append(
-            "Data collection practices are described."
-        )
-
-    # Data sharing
-    if "data_sharing" in findings:
-
-        score += 15
-
-        reasons.append(
-            "Data sharing practices are mentioned."
-        )
-
-    # Tracking
-    if "tracking" in findings:
-
-        score += 10
-
-        reasons.append(
-            "Tracking technologies are disclosed."
-        )
-
-    # Data retention
-    if "data_retention" in findings:
-
-        score += 15
-
-        reasons.append(
-            "Data retention information is provided."
-        )
-
-    # User rights
-    if "user_rights" in findings:
-
-        score += 15
-
-        reasons.append(
-            "User privacy rights are described."
-        )
-
-    # Cookies
-    if "cookies" in findings:
-
-        score += 10
-
-        reasons.append(
-            "Cookie usage is disclosed."
-        )
-
-    score = min(score, 100)
-
     return {
-        "privacy_transparency_score": score,
+        "privacy_transparency_score": min(score, 100),
         "transparency_reasons": reasons
     }
 
@@ -247,10 +489,13 @@ def calculate_transparency_score(scan_result):
 # PRIVACY RISK SCORE
 # ============================================================
 
+
 def calculate_privacy_risk(scan_result):
 
-    if scan_result.get("scan_status") != "success":
+    score = 0
+    reasons = []
 
+    if scan_result.get("scan_status") != "success":
         return {
             "privacy_risk_score": None,
             "privacy_risk_level": "Not Available",
@@ -259,131 +504,216 @@ def calculate_privacy_risk(scan_result):
             ]
         }
 
-    score = 0
-    reasons = []
+    https = scan_result.get("https")
+    cookies = scan_result.get("cookie_categories")
+    domains = scan_result.get("third_party_categories")
 
-    # HTTPS check
-    if not scan_result.get("https", False):
+    # Check whether required information is available
+    if https is None or cookies is None or domains is None:
+        return {
+            "privacy_risk_score": None,
+            "privacy_risk_level": "Not Available",
+            "privacy_risk_reasons": [
+                "Insufficient information for privacy assessment."
+            ]
+        }
 
+    # HTTPS assessment
+    if https is False:
         score += 30
+        reasons.append("Website does not use HTTPS.")
+    else:
+        reasons.append("HTTPS connection detected.")
 
-        reasons.append(
-            "Website does not use HTTPS."
-        )
-
-    # ========================================================
-    # COOKIE ANALYSIS
-    # ========================================================
-
-    cookie_categories = scan_result.get(
-        "cookie_categories",
-        {}
+    # Cookie analysis
+    analytics_cookies = sum(
+        1 for category in cookies.values()
+        if category == "analytics"
     )
 
-    analytics_count = 0
-    advertising_count = 0
-    unknown_count = 0
-
-    for category in cookie_categories.values():
-
-        if category == "analytics":
-            analytics_count += 1
-
-        elif category == "advertising":
-            advertising_count += 1
-
-        elif category == "unknown":
-            unknown_count += 1
-
-    # Analytics cookies
-    if analytics_count > 0:
-
-        score += analytics_count * 5
-
-        reasons.append(
-            f"{analytics_count} analytics cookie(s) detected."
-        )
-
-    # Advertising cookies
-    if advertising_count > 0:
-
-        score += advertising_count * 10
-
-        reasons.append(
-            f"{advertising_count} advertising cookie(s) detected."
-        )
-
-    # Unknown cookies
-    if unknown_count > 0:
-
-        score += unknown_count
-
-        reasons.append(
-            f"{unknown_count} cookie(s) could not be classified."
-        )
-
-    # ========================================================
-    # THIRD-PARTY SERVICES
-    # ========================================================
-
-    third_party_categories = scan_result.get(
-        "third_party_categories",
-        {}
+    advertising_cookies = sum(
+        1 for category in cookies.values()
+        if category == "advertising"
     )
 
-    advertising_services = 0
-    analytics_services = 0
+    unknown_cookies = sum(
+        1 for category in cookies.values()
+        if category == "unknown"
+    )
 
-    for category in third_party_categories.values():
-
-        if category == "advertising":
-            advertising_services += 1
-
-        elif category == "analytics":
-            analytics_services += 1
-
-    # Analytics services
-    if analytics_services > 0:
-
-        score += analytics_services * 5
-
+    if analytics_cookies:
+        score += min(analytics_cookies * 5, 15)
         reasons.append(
-            f"{analytics_services} analytics service(s) detected."
+            f"{analytics_cookies} analytics cookie(s) detected."
         )
 
-    # Advertising services
-    if advertising_services > 0:
-
-        score += advertising_services * 10
-
+    if advertising_cookies:
+        score += min(advertising_cookies * 10, 25)
         reasons.append(
-            f"{advertising_services} advertising service(s) detected."
+            f"{advertising_cookies} advertising cookie(s) detected."
         )
 
-    # Limit score
+    if unknown_cookies:
+        reasons.append(
+            f"{unknown_cookies} cookie(s) could not be classified. "
+            "Their privacy impact is unknown."
+        )
+
+    # Third-party analysis
+    analytics_services = sum(
+        1 for category in domains.values()
+        if category == "analytics"
+    )
+
+    advertising_services = sum(
+        1 for category in domains.values()
+        if category == "advertising"
+    )
+
+    if analytics_services:
+        score += min(analytics_services * 5, 10)
+        reasons.append(
+            f"{analytics_services} potential analytics service(s) detected."
+        )
+
+    if advertising_services:
+        score += min(advertising_services * 10, 20)
+        reasons.append(
+            f"{advertising_services} potential advertising service(s) detected."
+        )
+
     score = min(score, 100)
 
-    # Determine risk level
     if score < 20:
-
-        risk_level = "Low"
-
+        level = "Low"
     elif score < 50:
-
-        risk_level = "Medium"
-
+        level = "Medium"
     elif score < 75:
-
-        risk_level = "High"
-
+        level = "High"
     else:
+        level = "Very High"
 
-        risk_level = "Very High"
+    if score == 0:
+        reasons.append(
+            "No scored privacy risk indicators were detected."
+        )
+
+    reasons.append(
+        "This assessment is limited to observed website signals. "
+        "Dynamic tracking and undisclosed data collection "
+        "may not be detected."
+    )
 
     return {
         "privacy_risk_score": score,
-        "privacy_risk_level": risk_level,
+        "privacy_risk_level": level,
         "privacy_risk_reasons": reasons
+    }
+
+
+def calculate_overall_trust(scan_result):
+
+    fraud = calculate_fraud_risk(scan_result)
+    privacy = calculate_privacy_risk(scan_result)
+    transparency = calculate_transparency_score(scan_result)
+
+    fraud_score = fraud.get("fraud_risk_score")
+    privacy_score = privacy.get("privacy_risk_score")
+    transparency_score = transparency.get(
+        "privacy_transparency_score"
+    )
+
+    reasons = []
+
+    # Collect detailed assessment explanations
+    reasons.extend(
+        fraud.get("fraud_risk_reasons", [])
+    )
+
+    reasons.extend(
+        privacy.get("privacy_risk_reasons", [])
+    )
+
+    reasons.extend(
+        transparency.get("transparency_reasons", [])
+    )
+
+    # Check assessment availability
+    scores = {
+        "Fraud risk": fraud_score,
+        "Privacy risk": privacy_score,
+        "Transparency": transparency_score
+    }
+
+    missing = [
+        name for name, value in scores.items()
+        if value is None
+    ]
+
+    available_count = 3 - len(missing)
+
+    coverage = round(
+        available_count / 3 * 100
+    )
+
+
+
+    if (
+        fraud_score is None
+        or privacy_score is None
+        or transparency_score is None
+    ):
+        trust_score = None
+        level = "Not Available"
+        reasons.append(
+            "Overall trust could not be calculated because the following "
+            "assessments are unavailable: " + ", ".join(missing)
+        )
+    else:
+        trust_score = round(
+            (100 - fraud_score) * 0.40
+            + (100 - privacy_score) * 0.35
+            + transparency_score * 0.25
+        )
+        if trust_score >= 80:
+            level = "Higher"
+        elif trust_score >= 60:
+            level = "Moderate"
+        else:
+            level = "Lower"
+        reasons.append(
+            "Overall trust was calculated using weighted fraud, privacy "
+            "and transparency assessments."
+        )
+
+    reasons.append(
+        "This is an experimental assessment, "
+        "not a guarantee of website safety."
+    )
+
+    return {
+        "overall_trust_score": trust_score,
+        "overall_trust_level": level,
+        "overall_trust_reasons": reasons,
+
+        "fraud_risk_score": fraud_score,
+        "privacy_risk_score": privacy_score,
+        "privacy_transparency_score": transparency_score,
+
+        "assessment_coverage": coverage,
+        "missing_assessments": missing,
+
+        "fraud_risk_reasons": fraud.get(
+            "fraud_risk_reasons", []
+        ),
+
+        "privacy_risk_reasons": privacy.get(
+            "privacy_risk_reasons", []
+        ),
+
+        "transparency_reasons": transparency.get(
+            "transparency_reasons", []
+        )
     }
 
 
@@ -418,12 +748,13 @@ def find_privacy_policy(url, soup):
 
             if name in link_text:
 
-                policy_url = urljoin(
-                    url,
-                    href
-                )
+                policy_url = urljoin(url, href)
 
-                return policy_url
+                try:
+                    validate_public_url(policy_url)
+                    return policy_url
+                except UnsafeURLError:
+                    continue
 
     # Try common privacy-policy URLs
     common_paths = [
@@ -441,10 +772,12 @@ def find_privacy_policy(url, soup):
         )
 
         try:
+            validate_public_url(policy_url)
 
             policy_response = requests.get(
                 policy_url,
                 timeout=5,
+                allow_redirects=False,
                 headers={
                     "User-Agent": "Mozilla/5.0"
                 }
@@ -454,7 +787,7 @@ def find_privacy_policy(url, soup):
 
                 return policy_url
 
-        except requests.RequestException:
+        except (requests.RequestException, UnsafeURLError):
 
             continue
 
@@ -557,10 +890,12 @@ def analyze_privacy_policy(policy_url):
         }
 
     try:
+        validate_public_url(policy_url)
 
         response = requests.get(
             policy_url,
             timeout=10,
+            allow_redirects=False,
             headers={
                 "User-Agent": "Mozilla/5.0"
             }
@@ -656,7 +991,7 @@ def analyze_privacy_policy(policy_url):
             "policy_findings": findings
         }
 
-    except requests.RequestException:
+    except (requests.RequestException, UnsafeURLError):
 
         return {
             "policy_found": False,
@@ -719,28 +1054,71 @@ def scan_with_playwright(url):
             # OTHER HTTP ERROR
             # =================================================
 
-            if status_code != 200:
+            if status_code is None or status_code < 200 or status_code >= 300:
 
                 return {
                     "url": page.url,
-                    "title": page.title(),
-                    "https": page.url.startswith(
-                        "https://"
-                    ),
+                    "title": page.title() or "No title",
+                    "https": page.url.startswith("https://"),
                     "status_code": status_code,
-                    "scan_status": "http_error"
+                    "scan_status": "http_error",
+                    "error": "The browser did not receive a successful HTTP response."
                 }
+
+            # A 2xx status alone does not prove that a usable webpage loaded.
+            # Parse the page and validate its content below.
 
             # =================================================
             # GET BROWSER-GENERATED HTML
             # =================================================
 
+            
             html = page.content()
+
+            challenge_result = detect_challenge_page(
+                html,
+                page.title()
+            )
+
+            if challenge_result["is_challenge"]:
+                return {
+                    "url": page.url,
+                    "title": page.title() or "No title",
+                    "https": page.url.startswith("https://"),
+                    "status_code": status_code,
+                    "scan_status": "blocked",
+                    "scan_message": challenge_result["message"],
+                    "challenge_signals": challenge_result["challenge_signals"],
+                    "error": "Automated-access challenge detected."
+                }
 
             soup = BeautifulSoup(
                 html,
                 "html.parser"
             )
+
+
+            page_text = soup.get_text(" ", strip=True)
+            page_title = page.title().strip()
+            page_is_incomplete = (
+                not page_title
+                and not soup.find_all("a", href=True)
+            ) or not page_text
+
+            if page_is_incomplete:
+                return {
+                    "url": page.url,
+                    "title": page_title or "No title",
+                    "https": page.url.startswith("https://"),
+                    "status_code": status_code,
+                    "scan_status": "incomplete",
+                    "error": "The server returned a response, but usable page content could not be verified.",
+                    "links": len(soup.find_all("a")),
+                    "images": len(soup.find_all("img")),
+                    "scripts": len(soup.find_all("script")),
+                    "forms": len(soup.find_all("form")),
+                    "iframes": len(soup.find_all("iframe"))
+                }
 
             # =================================================
             # COOKIES
@@ -754,7 +1132,10 @@ def scan_with_playwright(url):
 
             for cookie in cookies:
 
-                cookie_name = cookie["name"]
+                cookie_name = cookie.get("name")
+
+                if not isinstance(cookie_name, str):
+                    continue
 
                 cookie_names.append(
                     cookie_name
@@ -785,7 +1166,7 @@ def scan_with_playwright(url):
                     or tag.get("src")
                 )
 
-                if attribute:
+                if isinstance(attribute, str) and attribute:
 
                     absolute_url = urljoin(
                         page.url,
@@ -950,37 +1331,69 @@ def scan_website(url):
         url = "https://" + url
 
     try:
+        validate_public_url(url)
 
         response = requests.get(
             url,
             timeout=10,
+            allow_redirects=False,
             headers={
                 "User-Agent": "Mozilla/5.0"
-            }
+          }
         )
 
         # ====================================================
         # DETERMINE SCAN STATUS
         # ====================================================
+        
+        # ====================================================
+        # HANDLE HTTP REDIRECTS SAFELY
+        # ====================================================
 
-        if response.status_code in [403, 429]:
+        if response.status_code in [301, 302, 303, 307, 308]:
+            return {
+                "url": url,
+                "title": None,
+                "https": url.startswith("https://"),
+                "status_code": response.status_code,
+                "scan_status": "incomplete",
+                "scan_message": (
+                    "The website returned a redirect. "
+                    "Automatic redirect following is disabled "
+                    "for security reasons."
+                )
+            }
 
-            print(
-                "Requests scanner was blocked. "
-                "Trying Playwright..."
-            )
+        # ====================================================
+        # EXISTING PLAYWRIGHT FALLBACK
+        # ====================================================
 
-            return scan_with_playwright(
-                url
-            )
+        if response.status_code in [202, 403, 429]:
+            return {
+                "url": url,
+                "title": None,
+                "https": url.startswith("https://"),
+                "status_code": response.status_code,
+                "scan_status": (
+                    "incomplete" if response.status_code == 202 else "blocked"
+                ),
+                "scan_message": (
+                    "The website could not be fully analyzed. "
+                    "Browser-based scanning is temporarily disabled."
+                )
+            }
 
-        elif response.status_code != 200:
+        if response.status_code != 200:
+            return {
+                "url": response.url,
+                "title": "No title",
+                "https": response.url.startswith("https://"),
+                "status_code": response.status_code,
+                "scan_status": "http_error",
+                "error": f"Website returned HTTP status {response.status_code}."
+            }
 
-            scan_status = "http_error"
-
-        else:
-
-            scan_status = "success"
+        scan_status = "success"
 
         # ====================================================
         # COOKIE ANALYSIS
@@ -1013,6 +1426,34 @@ def scan_website(url):
             "html.parser"
         )
 
+        request_challenge = detect_challenge_page(
+            response.text,
+            soup.title.get_text(" ", strip=True) if soup.title else ""
+        )
+        if request_challenge["is_challenge"]:
+            return {
+                "url": response.url,
+                "title": soup.title.get_text(" ", strip=True) if soup.title else "No title",
+                "https": response.url.startswith("https://"),
+                "status_code": response.status_code,
+                "scan_status": "blocked",
+                "scan_message": request_challenge["message"],
+                "challenge_signals": request_challenge["challenge_signals"],
+                "error": "Automated-access challenge detected."
+            }
+
+        page_text = soup.get_text(" ", strip=True)
+        page_title_text = (
+            soup.title.get_text(" ", strip=True)
+            if soup.title else ""
+        )
+        page_is_incomplete = (
+            not page_title_text
+            and not soup.find_all("a", href=True)
+        ) or not page_text
+        if page_is_incomplete:
+            scan_status = "incomplete"
+
         # ====================================================
         # FIND PRIVACY POLICY
         # ====================================================
@@ -1044,7 +1485,13 @@ def scan_website(url):
         base_domain = get_root_domain(
             response.url
         )
+        domain_information = get_domain_information(
+             response.url
+        )
 
+        domain_age_information = get_domain_age(
+            response.url
+     )
         # ====================================================
         # WEBSITE TITLE
         # ====================================================
@@ -1087,7 +1534,7 @@ def scan_website(url):
 
             href = link.get("href")
 
-            if href:
+            if isinstance(href, str) and href:
 
                 absolute_url = urljoin(
                     response.url,
@@ -1123,7 +1570,7 @@ def scan_website(url):
 
             src = script.get("src")
 
-            if src:
+            if isinstance(src, str) and src:
 
                 absolute_url = urljoin(
                     response.url,
@@ -1159,7 +1606,7 @@ def scan_website(url):
 
             src = image.get("src")
 
-            if src:
+            if isinstance(src, str) and src:
 
                 absolute_url = urljoin(
                     response.url,
@@ -1195,7 +1642,7 @@ def scan_website(url):
 
             src = iframe.get("src")
 
-            if src:
+            if isinstance(src, str) and src:
 
                 absolute_url = urljoin(
                     response.url,
@@ -1244,9 +1691,10 @@ def scan_website(url):
         return {
 
             "url": response.url,
-
+            "domain_information": domain_information,
+            "domain_age": domain_age_information,
             "title": title,
-
+            "page_text_excerpt": page_text[:500],
             "https": response.url.startswith(
                 "https://"
             ),
@@ -1292,7 +1740,7 @@ def scan_website(url):
             )
         }
 
-    except requests.RequestException as e:
+    except (requests.RequestException, UnsafeURLError) as e:
 
         return {
 
@@ -1335,6 +1783,16 @@ if __name__ == "__main__":
             result
         )
     )
+    fraud_result = calculate_fraud_risk(result)
+    ecommerce_result = detect_ecommerce_site(result)
+
+    print("\n--- Fraud Risk Assessment ---")
+    for key, value in fraud_result.items():
+        print(f"{key}: {value}")
+
+    print("\n--- E-commerce Detection ---")
+    for key, value in ecommerce_result.items():
+        print(f"{key}: {value}")
 
     print(
         "\n--- Privacy Risk Assessment ---"
@@ -1355,3 +1813,4 @@ if __name__ == "__main__":
         print(
             f"{key}: {value}"
         )
+        
