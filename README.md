@@ -1,5 +1,5 @@
-
-# VeriWeb — Website Privacy & Trust Analyzer
+﻿
+# VeriWeb â€” Website Privacy & Trust Analyzer
 
 VeriWeb is a full-stack website analysis application that evaluates
 website privacy, transparency, domain information and potential fraud
@@ -11,13 +11,13 @@ make more informed online decisions.
 ## Application Screenshots
 
 ### Homepage
-![VeriWeb Homepage](screenshots/homepage.png)
+![VeriWeb Homepage](frontend/screenshots/homepage.png)
 
 ### Analysis Dashboard
-![Analysis Dashboard](screenshots/dashboard.png)
+![Analysis Dashboard](frontend/screenshots/dashboard.png)
 
 ### Scan History
-![Scan History](screenshots/history.png)
+![Scan History](frontend/screenshots/history.png)
 
 
 ## Features
@@ -81,9 +81,9 @@ The overall trust score combines three assessments:
 
 Formula:
 
-Trust Score = 0.40 × (100 − Fraud Risk)
-            + 0.35 × (100 − Privacy Risk)
-            + 0.25 × Transparency
+Trust Score = 0.40 Ã— (100 âˆ’ Fraud Risk)
+            + 0.35 Ã— (100 âˆ’ Privacy Risk)
+            + 0.25 Ã— Transparency
 
 An overall trust score is withheld when any required
 assessment is unavailable.
@@ -96,20 +96,20 @@ or assessment accuracy.
 
 ```text
 VeriWeb/
-├── backend/
-│   ├── api.py
-│   ├── scanner.py
-│   ├── database.py
-│   ├── url_security.py
-│   ├── test_scoring.py
-│   ├── test_url_security.py
-│   ├── test_database.py
-│   ├── test_api.py
-│   └── requirements.txt
-├── frontend/
-│   └── index.html
-├── .gitignore
-└── README.md
+â”œâ”€â”€ backend/
+â”‚   â”œâ”€â”€ api.py
+â”‚   â”œâ”€â”€ scanner.py
+â”‚   â”œâ”€â”€ database.py
+â”‚   â”œâ”€â”€ url_security.py
+â”‚   â”œâ”€â”€ test_scoring.py
+â”‚   â”œâ”€â”€ test_url_security.py
+â”‚   â”œâ”€â”€ test_database.py
+â”‚   â”œâ”€â”€ test_api.py
+â”‚   â””â”€â”€ requirements.txt
+â”œâ”€â”€ frontend/
+â”‚   â””â”€â”€ index.html
+â”œâ”€â”€ .gitignore
+â””â”€â”€ README.md
 ```
 
 ## Installation and Setup
@@ -213,3 +213,4 @@ python -m unittest test_scoring test_url_security test_database test_api -v
 
 Functional local MVP developed as an educational
 full-stack software engineering project.
+
